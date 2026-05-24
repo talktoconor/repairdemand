@@ -35,13 +35,15 @@ export async function POST(request: Request) {
       );
     }
 
-    // If no Stripe key is configured, return a dev mode response
+    const siteUrl =
+      process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3012";
+
     if (!process.env.STRIPE_SECRET_KEY) {
       console.warn(
         "STRIPE_SECRET_KEY not set - returning dev mode checkout response"
       );
       return Response.json({
-        url: `${process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"}/letter?success=true&session_id=dev_${Date.now()}`,
+        url: `${siteUrl}/success?session_id=dev_${Date.now()}`,
         mode: "development",
       });
     }
@@ -51,8 +53,7 @@ export async function POST(request: Request) {
     });
 
     const tierConfig = TIERS[tier];
-    const siteUrl =
-      process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+    const d = letterData || {};
 
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ["card"],
@@ -70,11 +71,19 @@ export async function POST(request: Request) {
         },
       ],
       mode: "payment",
-      success_url: `${siteUrl}/letter?success=true&session_id={CHECKOUT_SESSION_ID}`,
+      success_url: `${siteUrl}/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${siteUrl}/letter?canceled=true`,
       metadata: {
         tier,
-        letterData: JSON.stringify(letterData || {}),
+        sendCertified: tier === "certified" ? "true" : "false",
+        issues: Array.isArray(d.issues) ? d.issues.join("; ") : "",
+        duration: d.duration || "",
+        priorNotice: d.priorNotice || "",
+        state: d.state || "",
+        propertyAddress: d.propertyAddress || "",
+        landlordName: d.landlordName || "",
+        landlordAddress: d.landlordAddress || "",
+        tenantName: d.tenantName || "",
       },
     });
 

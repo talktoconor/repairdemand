@@ -1,4 +1,48 @@
 import Anthropic from "@anthropic-ai/sdk";
+import Stripe from "stripe";
+
+function buildPrompt(m: Record<string, string>): string {
+  const today = new Date().toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+
+  const priorNoticeText =
+    m.priorNotice === "yes_verbal"
+      ? "Verbal notice was previously provided to the landlord"
+      : m.priorNotice === "yes_written"
+        ? "Written notice (text, email, or letter) was previously provided to the landlord"
+        : "No prior formal notice has been given";
+
+  return `You are a legal document assistant. Generate a formal demand letter from a tenant to their landlord regarding unresolved repair issues at a rental property.
+
+Use the following information to write the letter:
+
+- Tenant Name: ${m.tenantName}
+- Property Address: ${m.propertyAddress}
+- State: ${m.state}
+- Landlord Name: ${m.landlordName}
+- Landlord Address: ${m.landlordAddress || "N/A"}
+- Repair Issues: ${m.issues}
+- How Long Issues Have Persisted: ${m.duration || "an extended period"}
+- Prior Notice Given to Landlord: ${priorNoticeText}
+- Today's Date: ${today}
+
+Requirements for the letter:
+1. Format it as a formal legal demand letter with today's date, addresses, and a subject line.
+2. Address it from the tenant to the landlord.
+3. Cite the specific implied warranty of habitability laws and tenant protection statutes for the state of ${m.state}. Reference the actual statute numbers (e.g., for California cite Civil Code Section 1941-1942.5, for New York cite Real Property Law Section 235-b, etc.).
+4. Clearly describe each repair issue listed and explain how it affects habitability.
+5. State how long the issues have persisted and reference any prior notice the tenant has given.
+6. Set a reasonable deadline of 14 days from receipt of the letter for the landlord to complete repairs.
+7. List the tenant's legal remedies if repairs are not made within the deadline, including: repair and deduct, rent withholding or escrow, filing complaints with local housing or code enforcement authorities, and pursuing legal action for breach of the implied warranty of habitability or constructive eviction.
+8. Maintain a professional, firm, and clear tone throughout. This is a formal demand, not a casual request.
+9. End the letter with a signature line for the tenant.
+10. After the signature, include this exact disclaimer on its own line: "DISCLAIMER: This letter was generated using an AI-powered tool and is for informational purposes only. It does not constitute legal advice, and no attorney-client relationship is created by its use. Laws vary by jurisdiction and may change. You should consult with a licensed attorney in your state for advice regarding your specific situation."
+
+Do not include any commentary, preamble, or explanation outside the letter itself. Output only the letter text.`;
+}
 
 const MOCK_LETTER = `DEMAND LETTER FOR REPAIR
 
@@ -26,7 +70,7 @@ I hereby demand that all identified issues be repaired within fourteen (14) days
 - Filing a complaint with local housing authorities
 - Pursuing legal action for breach of the implied warranty of habitability
 
-DISCLAIMER: This letter is for informational purposes only and does not constitute legal advice. You may wish to consult with a licensed attorney regarding your specific situation.
+DISCLAIMER: This letter was generated using an AI-powered tool and is for informational purposes only. It does not constitute legal advice, and no attorney-client relationship is created by its use. Laws vary by jurisdiction and may change. You should consult with a licensed attorney in your state for advice regarding your specific situation.
 
 Sincerely,
 [Tenant Name]
@@ -34,118 +78,80 @@ Sincerely,
 ---
 [Generated in development mode - connect an Anthropic API key for production letters]`;
 
-function buildPrompt({
-  issues,
-  duration,
-  priorNotice,
-  state,
-  address,
-  landlordName,
-  landlordAddress,
-  tenantName,
-}: {
-  issues: string;
-  duration: string;
-  priorNotice: string;
-  state: string;
-  address: string;
-  landlordName: string;
-  landlordAddress: string;
-  tenantName: string;
-}): string {
-  const today = new Date().toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
-
-  return `You are a legal document assistant. Generate a formal demand letter from a tenant to their landlord regarding unresolved repair issues at a rental property.
-
-Use the following information to write the letter:
-
-- Tenant Name: ${tenantName}
-- Property Address: ${address}
-- State: ${state}
-- Landlord Name: ${landlordName}
-- Landlord Address: ${landlordAddress || "N/A"}
-- Repair Issues: ${issues}
-- How Long Issues Have Persisted: ${duration || "an extended period"}
-- Prior Notice Given to Landlord: ${priorNotice || "Verbal notice was provided previously"}
-- Today's Date: ${today}
-
-Requirements for the letter:
-1. Format it as a formal legal demand letter with today's date, addresses, and a subject line.
-2. Address it from the tenant to the landlord.
-3. Cite the specific implied warranty of habitability laws and tenant protection statutes for the state of ${state}. Reference the actual statute numbers (e.g., for California cite Civil Code Section 1941-1942.5, for New York cite Real Property Law Section 235-b, etc.).
-4. Clearly describe each repair issue listed and explain how it affects habitability.
-5. State how long the issues have persisted and reference any prior notice the tenant has given.
-6. Set a reasonable deadline of 14 days from receipt of the letter for the landlord to complete repairs.
-7. List the tenant's legal remedies if repairs are not made within the deadline, including: repair and deduct, rent withholding or escrow, filing complaints with local housing or code enforcement authorities, and pursuing legal action for breach of the implied warranty of habitability or constructive eviction.
-8. Maintain a professional, firm, and clear tone throughout. This is a formal demand, not a casual request.
-9. End the letter with a signature line for the tenant.
-10. After the signature, include this exact disclaimer on its own line: "DISCLAIMER: This letter was generated using an AI-powered tool and is for informational purposes only. It does not constitute legal advice, and no attorney-client relationship is created by its use. Laws vary by jurisdiction and may change. You should consult with a licensed attorney in your state for advice regarding your specific situation."
-
-Do not include any commentary, preamble, or explanation outside the letter itself. Output only the letter text.`;
-}
-
 export async function POST(request: Request) {
   try {
-    const formData = await request.formData();
+    const body = await request.json();
+    const { sessionId } = body;
 
-    const issues = formData.get("issues") as string;
-    const duration = formData.get("duration") as string;
-    const priorNotice = formData.get("priorNotice") as string;
-    const state = formData.get("state") as string;
-    const address = formData.get("address") as string;
-    const landlordName = formData.get("landlordName") as string;
-    const landlordAddress = formData.get("landlordAddress") as string;
-    const tenantName = formData.get("tenantName") as string;
-
-    if (!issues || !state || !address || !landlordName || !tenantName) {
+    if (!sessionId) {
       return Response.json(
-        {
-          error: "Missing required fields",
-          details:
-            "issues, state, address, landlordName, and tenantName are required",
-        },
+        { error: "Missing session ID" },
         { status: 400 }
       );
     }
 
-    // If no API key is configured, return a mock letter for development
-    if (!process.env.ANTHROPIC_API_KEY) {
-      console.warn(
-        "ANTHROPIC_API_KEY not set - returning mock letter for development"
-      );
-      const devLetter = MOCK_LETTER.replace("[Date]", new Date().toLocaleDateString("en-US", {
+    // Dev mode — no Stripe key
+    if (!process.env.STRIPE_SECRET_KEY || sessionId.startsWith("dev_")) {
+      const today = new Date().toLocaleDateString("en-US", {
         year: "numeric",
         month: "long",
         day: "numeric",
-      }))
-        .replace(/\[Landlord Name\]/g, landlordName)
-        .replace("[Landlord Address]", landlordAddress || "")
-        .replace("[Property Address]", address)
-        .replace("[Issue descriptions would appear here]", issues)
-        .replace("[duration]", duration || "an extended period")
-        .replace(
-          "[prior notice details]",
-          priorNotice || "previously notified you verbally"
-        )
-        .replace("[Tenant Name]", tenantName);
+      });
+      const devLetter = MOCK_LETTER.replace("[Date]", today)
+        .replace(/\[Landlord Name\]/g, "Sample Landlord")
+        .replace("[Landlord Address]", "123 Owner St, Anytown, ST 00000")
+        .replace("[Property Address]", "456 Rental Ave, Anytown, ST 00000")
+        .replace("[Issue descriptions would appear here]", "Mold/mildew; No heat; Water leak")
+        .replace("[duration]", "over 3 months")
+        .replace("[prior notice details]", "previously notified you verbally")
+        .replace("[Tenant Name]", "Sample Tenant");
 
-      return Response.json({ letter: devLetter, mode: "development" });
+      return Response.json({
+        letter: devLetter,
+        sendCertified: false,
+        mode: "development",
+      });
     }
 
-    const prompt = buildPrompt({
-      issues,
-      duration,
-      priorNotice,
-      state,
-      address,
-      landlordName,
-      landlordAddress,
-      tenantName,
+    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
+      apiVersion: "2026-04-22.dahlia",
     });
+
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+
+    if (session.payment_status !== "paid") {
+      return Response.json(
+        { error: "Payment not completed" },
+        { status: 403 }
+      );
+    }
+
+    const m = session.metadata!;
+
+    // If no Anthropic key, return mock letter with real metadata
+    if (!process.env.ANTHROPIC_API_KEY) {
+      const today = new Date().toLocaleDateString("en-US", {
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+      });
+      const devLetter = MOCK_LETTER.replace("[Date]", today)
+        .replace(/\[Landlord Name\]/g, m.landlordName || "Landlord")
+        .replace("[Landlord Address]", m.landlordAddress || "")
+        .replace("[Property Address]", m.propertyAddress || "")
+        .replace("[Issue descriptions would appear here]", m.issues || "")
+        .replace("[duration]", m.duration || "an extended period")
+        .replace("[prior notice details]", "previously notified you")
+        .replace("[Tenant Name]", m.tenantName || "Tenant");
+
+      return Response.json({
+        letter: devLetter,
+        sendCertified: m.sendCertified === "true",
+        mode: "development",
+      });
+    }
+
+    const prompt = buildPrompt(m as Record<string, string>);
 
     const client = new Anthropic();
     const message = await client.messages.create({
@@ -162,16 +168,16 @@ export async function POST(request: Request) {
       );
     }
 
-    return Response.json({ letter: textBlock.text });
+    return Response.json({
+      letter: textBlock.text,
+      sendCertified: m.sendCertified === "true",
+    });
   } catch (error) {
     console.error("Error generating letter:", error);
 
     if (error instanceof Anthropic.APIError) {
       return Response.json(
-        {
-          error: "AI service error",
-          details: error.message,
-        },
+        { error: "AI service error", details: error.message },
         { status: error.status || 500 }
       );
     }

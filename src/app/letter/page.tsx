@@ -1,8 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import Link from "next/link"
-import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react"
+import { ArrowLeft, ArrowRight, Loader2, CheckCircle, Mail } from "lucide-react"
 
 const ISSUES = [
   "Mold/mildew",
@@ -37,7 +36,7 @@ const DURATIONS = [
 const PRIOR_NOTICE_OPTIONS = [
   { value: "yes_verbal", label: "Yes, verbally" },
   { value: "yes_written", label: "Yes, in writing (text, email, or letter)" },
-  { value: "no", label: "No, I haven’t told them yet" },
+  { value: "no", label: "No, I haven't told them yet" },
 ]
 
 const US_STATES = [
@@ -52,7 +51,36 @@ const US_STATES = [
   "Virginia", "Washington", "West Virginia", "Wisconsin", "Wyoming",
 ]
 
-const TOTAL_STEPS = 8
+const TIERS = [
+  {
+    id: "standard" as const,
+    name: "Standard",
+    price: 29,
+    desc: "PDF download + email delivery",
+    features: [
+      "AI-generated demand letter",
+      "Cites your state's habitability laws",
+      "PDF download",
+      "Email delivery",
+    ],
+  },
+  {
+    id: "certified" as const,
+    name: "Certified",
+    price: 49,
+    desc: "PDF + USPS Certified Mail with tracking",
+    badge: "Most popular",
+    features: [
+      "Everything in Standard",
+      "USPS Certified Mail delivery to landlord",
+      "Delivery tracking number",
+      "Follow-up letter template (if no response in 14 days)",
+      "Guide to next steps (rent withholding, repair-and-deduct, code enforcement)",
+    ],
+  },
+]
+
+const TOTAL_STEPS = 9
 
 interface FormData {
   issues: string[]
@@ -68,8 +96,9 @@ interface FormData {
 
 export default function LetterPage() {
   const [step, setStep] = useState(1)
-  const [submitting, setSubmitting] = useState(false)
-  const [submitted, setSubmitted] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState("")
+  const [selectedTier, setSelectedTier] = useState<"standard" | "certified">("certified")
 
   const [formData, setFormData] = useState<FormData>({
     issues: [],
@@ -94,79 +123,54 @@ export default function LetterPage() {
 
   function canAdvance(): boolean {
     switch (step) {
-      case 1:
-        return formData.issues.length > 0
-      case 2:
-        return formData.duration !== ""
-      case 3:
-        return formData.priorNotice !== ""
-      case 4:
-        return formData.state !== ""
-      case 5:
-        return formData.propertyAddress.trim() !== ""
-      case 6:
-        return (
-          formData.landlordName.trim() !== "" &&
-          formData.landlordAddress.trim() !== ""
-        )
-      case 7:
-        return formData.tenantName.trim() !== ""
-      case 8:
-        return true
-      default:
-        return false
+      case 1: return formData.issues.length > 0
+      case 2: return formData.duration !== ""
+      case 3: return formData.priorNotice !== ""
+      case 4: return formData.state !== ""
+      case 5: return formData.propertyAddress.trim() !== ""
+      case 6: return formData.landlordName.trim() !== "" && formData.landlordAddress.trim() !== ""
+      case 7: return formData.tenantName.trim() !== ""
+      case 8: return true
+      case 9: return true
+      default: return false
     }
   }
 
   async function handleSubmit() {
-    setSubmitting(true)
+    setLoading(true)
+    setError("")
     try {
-      const body = new FormData()
-      body.append("issues", JSON.stringify(formData.issues))
-      body.append("duration", formData.duration)
-      body.append("priorNotice", formData.priorNotice)
-      body.append("state", formData.state)
-      body.append("propertyAddress", formData.propertyAddress)
-      body.append("landlordName", formData.landlordName)
-      body.append("landlordAddress", formData.landlordAddress)
-      body.append("tenantName", formData.tenantName)
-      for (const photo of formData.photos) {
-        body.append("photos", photo)
+      const res = await fetch("/api/create-checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tier: selectedTier,
+          letterData: {
+            issues: formData.issues,
+            duration: formData.duration,
+            priorNotice: formData.priorNotice,
+            state: formData.state,
+            propertyAddress: formData.propertyAddress,
+            landlordName: formData.landlordName,
+            landlordAddress: formData.landlordAddress,
+            tenantName: formData.tenantName,
+          },
+        }),
+      })
+      const data = await res.json()
+      if (data.url) {
+        window.location.href = data.url
+      } else {
+        setError(data.error || "Something went wrong. Please try again.")
       }
-      await fetch("/api/generate-letter", { method: "POST", body })
-      setSubmitted(true)
     } catch {
-      // allow retry
+      setError("Network error. Please try again.")
     } finally {
-      setSubmitting(false)
+      setLoading(false)
     }
   }
 
-  if (submitted) {
-    return (
-      <section className="py-16 lg:py-24">
-        <div className="mx-auto max-w-xl px-4 text-center">
-          <h1 className="text-3xl font-bold text-gray-900">
-            Your letter is being generated&hellip;
-          </h1>
-          <p className="mt-4 text-lg text-gray-600">
-            We&apos;re drafting a demand letter citing{" "}
-            <strong>{formData.state}</strong> habitability laws for your
-            specific situation.
-          </p>
-          <div className="mt-10">
-            <Link
-              href="/pricing"
-              className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-8 py-3 text-base font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors"
-            >
-              Proceed to Checkout
-              <ArrowRight className="ml-2 h-5 w-5" />
-            </Link>
-          </div>
-        </div>
-      </section>
-    )
-  }
+  const currentTier = TIERS.find((t) => t.id === selectedTier)!
 
   return (
     <section className="py-12 lg:py-20">
@@ -179,12 +183,9 @@ export default function LetterPage() {
           state&apos;s habitability laws.
         </p>
 
-        {/* Progress bar */}
         <div className="mt-8">
           <div className="flex items-center justify-between text-sm text-gray-500 mb-2">
-            <span>
-              Step {step} of {TOTAL_STEPS}
-            </span>
+            <span>Step {step} of {TOTAL_STEPS}</span>
             <span>{Math.round((step / TOTAL_STEPS) * 100)}%</span>
           </div>
           <div className="h-2 w-full rounded-full bg-gray-200">
@@ -195,16 +196,13 @@ export default function LetterPage() {
           </div>
         </div>
 
-        {/* Steps */}
         <div className="mt-10">
           {step === 1 && (
             <fieldset>
               <legend className="text-xl font-semibold text-gray-900">
                 What&apos;s the problem?
               </legend>
-              <p className="mt-1 text-base text-gray-500">
-                Select all that apply.
-              </p>
+              <p className="mt-1 text-base text-gray-500">Select all that apply.</p>
               <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {ISSUES.map((issue) => (
                   <label
@@ -248,9 +246,7 @@ export default function LetterPage() {
                       name="duration"
                       className="h-4 w-4 border-gray-300 text-blue-600 focus:ring-blue-500"
                       checked={formData.duration === d}
-                      onChange={() =>
-                        setFormData((prev) => ({ ...prev, duration: d }))
-                      }
+                      onChange={() => setFormData((prev) => ({ ...prev, duration: d }))}
                     />
                     <span className="text-gray-800">{d}</span>
                   </label>
@@ -279,12 +275,7 @@ export default function LetterPage() {
                       name="priorNotice"
                       className="h-4 w-4 border-gray-300 text-blue-600 focus:ring-blue-500"
                       checked={formData.priorNotice === opt.value}
-                      onChange={() =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          priorNotice: opt.value,
-                        }))
-                      }
+                      onChange={() => setFormData((prev) => ({ ...prev, priorNotice: opt.value }))}
                     />
                     <span className="text-gray-800">{opt.label}</span>
                   </label>
@@ -295,10 +286,7 @@ export default function LetterPage() {
 
           {step === 4 && (
             <div>
-              <label
-                htmlFor="state"
-                className="block text-xl font-semibold text-gray-900"
-              >
+              <label htmlFor="state" className="block text-xl font-semibold text-gray-900">
                 What state is the property in?
               </label>
               <p className="mt-1 text-base text-gray-500">
@@ -308,15 +296,11 @@ export default function LetterPage() {
                 id="state"
                 className="mt-6 block w-full rounded-lg border-2 border-gray-200 px-4 py-3 text-base text-gray-800 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
                 value={formData.state}
-                onChange={(e) =>
-                  setFormData((prev) => ({ ...prev, state: e.target.value }))
-                }
+                onChange={(e) => setFormData((prev) => ({ ...prev, state: e.target.value }))}
               >
                 <option value="">Select a state</option>
                 {US_STATES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
+                  <option key={s} value={s}>{s}</option>
                 ))}
               </select>
             </div>
@@ -324,27 +308,17 @@ export default function LetterPage() {
 
           {step === 5 && (
             <div>
-              <label
-                htmlFor="propertyAddress"
-                className="block text-xl font-semibold text-gray-900"
-              >
+              <label htmlFor="propertyAddress" className="block text-xl font-semibold text-gray-900">
                 What is the property address?
               </label>
-              <p className="mt-1 text-base text-gray-500">
-                The address of the rental unit with the issue.
-              </p>
+              <p className="mt-1 text-base text-gray-500">The address of the rental unit with the issue.</p>
               <input
                 id="propertyAddress"
                 type="text"
                 placeholder="123 Main St, Apt 4B, Anytown, NY 10001"
                 className="mt-6 block w-full rounded-lg border-2 border-gray-200 px-4 py-3 text-base text-gray-800 placeholder:text-gray-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
                 value={formData.propertyAddress}
-                onChange={(e) =>
-                  setFormData((prev) => ({
-                    ...prev,
-                    propertyAddress: e.target.value,
-                  }))
-                }
+                onChange={(e) => setFormData((prev) => ({ ...prev, propertyAddress: e.target.value }))}
               />
             </div>
           )}
@@ -356,45 +330,25 @@ export default function LetterPage() {
               </p>
               <div className="mt-6 space-y-4">
                 <div>
-                  <label
-                    htmlFor="landlordName"
-                    className="block text-base font-medium text-gray-700"
-                  >
-                    Name
-                  </label>
+                  <label htmlFor="landlordName" className="block text-base font-medium text-gray-700">Name</label>
                   <input
                     id="landlordName"
                     type="text"
                     placeholder="John Smith or Acme Property Management"
                     className="mt-2 block w-full rounded-lg border-2 border-gray-200 px-4 py-3 text-base text-gray-800 placeholder:text-gray-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
                     value={formData.landlordName}
-                    onChange={(e) =>
-                      setFormData((prev) => ({
-                        ...prev,
-                        landlordName: e.target.value,
-                      }))
-                    }
+                    onChange={(e) => setFormData((prev) => ({ ...prev, landlordName: e.target.value }))}
                   />
                 </div>
                 <div>
-                  <label
-                    htmlFor="landlordAddress"
-                    className="block text-base font-medium text-gray-700"
-                  >
-                    Mailing address
-                  </label>
+                  <label htmlFor="landlordAddress" className="block text-base font-medium text-gray-700">Mailing address</label>
                   <input
                     id="landlordAddress"
                     type="text"
                     placeholder="456 Oak Ave, Suite 200, Anytown, NY 10002"
                     className="mt-2 block w-full rounded-lg border-2 border-gray-200 px-4 py-3 text-base text-gray-800 placeholder:text-gray-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
                     value={formData.landlordAddress}
-                    onChange={(e) =>
-                      setFormData((prev) => ({
-                        ...prev,
-                        landlordAddress: e.target.value,
-                      }))
-                    }
+                    onChange={(e) => setFormData((prev) => ({ ...prev, landlordAddress: e.target.value }))}
                   />
                 </div>
               </div>
@@ -403,42 +357,28 @@ export default function LetterPage() {
 
           {step === 7 && (
             <div>
-              <label
-                htmlFor="tenantName"
-                className="block text-xl font-semibold text-gray-900"
-              >
+              <label htmlFor="tenantName" className="block text-xl font-semibold text-gray-900">
                 What is your name?
               </label>
-              <p className="mt-1 text-base text-gray-500">
-                This will appear as the sender on the demand letter.
-              </p>
+              <p className="mt-1 text-base text-gray-500">This will appear as the sender on the demand letter.</p>
               <input
                 id="tenantName"
                 type="text"
                 placeholder="Your full legal name"
                 className="mt-6 block w-full rounded-lg border-2 border-gray-200 px-4 py-3 text-base text-gray-800 placeholder:text-gray-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
                 value={formData.tenantName}
-                onChange={(e) =>
-                  setFormData((prev) => ({
-                    ...prev,
-                    tenantName: e.target.value,
-                  }))
-                }
+                onChange={(e) => setFormData((prev) => ({ ...prev, tenantName: e.target.value }))}
               />
             </div>
           )}
 
           {step === 8 && (
             <div>
-              <label
-                htmlFor="photos"
-                className="block text-xl font-semibold text-gray-900"
-              >
+              <label htmlFor="photos" className="block text-xl font-semibold text-gray-900">
                 Upload photos (optional)
               </label>
               <p className="mt-1 text-base text-gray-500">
-                Photos of the issue can strengthen your case. You can skip this
-                step.
+                Photos of the issue can strengthen your case. You can skip this step.
               </p>
               <input
                 id="photos"
@@ -448,25 +388,105 @@ export default function LetterPage() {
                 className="mt-6 block w-full text-base text-gray-700 file:mr-4 file:rounded-lg file:border-0 file:bg-blue-50 file:px-4 file:py-2 file:text-base file:font-semibold file:text-blue-600 hover:file:bg-blue-100"
                 onChange={(e) => {
                   const files = e.target.files
-                  if (files) {
-                    setFormData((prev) => ({
-                      ...prev,
-                      photos: Array.from(files),
-                    }))
-                  }
+                  if (files) setFormData((prev) => ({ ...prev, photos: Array.from(files) }))
                 }}
               />
               {formData.photos.length > 0 && (
                 <p className="mt-3 text-sm text-gray-500">
-                  {formData.photos.length} file
-                  {formData.photos.length !== 1 ? "s" : ""} selected
+                  {formData.photos.length} file{formData.photos.length !== 1 ? "s" : ""} selected
                 </p>
+              )}
+            </div>
+          )}
+
+          {step === 9 && (
+            <div className="space-y-6">
+              <div>
+                <h2 className="text-2xl font-bold text-gray-900">Choose your plan</h2>
+                <p className="mt-1 text-base text-gray-500">
+                  Select how you want your demand letter delivered.
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                {TIERS.map((tier) => (
+                  <button
+                    key={tier.id}
+                    onClick={() => setSelectedTier(tier.id)}
+                    className={`w-full border-2 rounded-xl p-5 text-left transition-all ${
+                      selectedTier === tier.id
+                        ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600"
+                        : "border-gray-200 hover:border-gray-300"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <p className="font-bold text-lg text-gray-900">{tier.name}</p>
+                          {tier.badge && (
+                            <span className="text-xs font-bold bg-blue-600 text-white px-2.5 py-0.5 rounded-full uppercase">
+                              {tier.badge}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm text-gray-500 mt-0.5">{tier.desc}</p>
+                      </div>
+                      <span className="text-2xl font-bold text-gray-900">${tier.price}</span>
+                    </div>
+                    <ul className="mt-4 space-y-2">
+                      {tier.features.map((f) => (
+                        <li key={f} className="flex items-start gap-2 text-sm text-gray-700">
+                          <CheckCircle className="h-4 w-4 text-green-500 mt-0.5 flex-shrink-0" />
+                          {f}
+                        </li>
+                      ))}
+                    </ul>
+                  </button>
+                ))}
+              </div>
+
+              {selectedTier === "certified" && (
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-start gap-3">
+                  <Mail className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
+                  <div className="text-sm text-blue-800">
+                    <p className="font-semibold">USPS Certified Mail creates the strongest paper trail</p>
+                    <p className="mt-1">Your landlord must sign for the letter, proving they received your demand. This is critical evidence if you need to pursue legal remedies like rent withholding or lease termination.</p>
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-gray-50 rounded-xl p-5 space-y-3 text-sm">
+                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Summary</p>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Issues</span>
+                  <span className="font-medium text-gray-900 text-right max-w-[200px]">
+                    {formData.issues.slice(0, 3).join(", ")}
+                    {formData.issues.length > 3 && ` +${formData.issues.length - 3} more`}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">State</span>
+                  <span className="font-medium text-gray-900">{formData.state}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Landlord</span>
+                  <span className="font-medium text-gray-900">{formData.landlordName}</span>
+                </div>
+                <div className="border-t pt-3 flex justify-between font-bold text-gray-900">
+                  <span>Total</span>
+                  <span>${currentTier.price}.00</span>
+                </div>
+              </div>
+
+              {error && (
+                <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-sm text-red-700">
+                  {error}
+                </div>
               )}
             </div>
           )}
         </div>
 
-        {/* Navigation */}
         <div className="mt-10 flex items-center justify-between">
           {step > 1 ? (
             <button
@@ -494,24 +514,29 @@ export default function LetterPage() {
           ) : (
             <button
               type="button"
-              disabled={submitting}
+              disabled={loading}
               onClick={handleSubmit}
               className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-6 py-3 text-base font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {submitting ? (
+              {loading ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Generating&hellip;
+                  Processing&hellip;
                 </>
               ) : (
                 <>
-                  Generate Letter
+                  Pay ${currentTier.price} &amp; Generate Letter
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
             </button>
           )}
         </div>
+
+        <p className="mt-6 text-xs text-gray-400 text-center">
+          RepairDemand is not a law firm and does not provide legal advice.
+          By proceeding you agree to our terms of service.
+        </p>
       </div>
     </section>
   )
